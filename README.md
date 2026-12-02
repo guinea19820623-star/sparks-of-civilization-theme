@@ -59,7 +59,6 @@ claude plugin install sparks-of-civilization-theme --marketplace guinea19820623-
 
 - **點地面**：那個地方出現一圈金環，跟著地面一起移動，並說出地名（中文與英文）、國家（首都會註明）、人口、當地時間、離太空站多遠；台灣有一些地方附上一句介紹，點海上的漁場會說明漁火。**Click the ground**: a gold ring marks the place and moves with it, and a note names it in Chinese and English, with its country (and whether it is the capital), how many live there, the time there and how far it is from the station; some of Taiwan's places get a line about them, and the fishing grounds tell what the lights are.
 - **點月亮** 說月相，**點綠色氣輝** 說它是什麼。**Click the moon** for its phase, **the green band** for what it is.
-- **雙擊地面** 把視角轉過去看，**雙擊星空** 回到正前方。**Double click the ground** to turn the view onto it, **the sky** to look ahead again.
 - **直接在背景上拖曳** 是臨時轉頭看一眼，放開就慢慢轉回來；想停在某個角度，請用 ✥ 搖桿墊。**Dragging the backdrop itself** is a quick peek that eases back when you let go; to stay at an angle, use the ✥ pad.
 
 ## 怎麼畫的 How it is drawn
