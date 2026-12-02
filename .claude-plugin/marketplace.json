@@ -1,0 +1,6 @@
+{
+  "name": "sparks-of-civilization-theme",
+  "owner": { "name": "guinea19820623-star" },
+  "description": "Claude Desktop 文明的星火外觀：從國際太空站看夜裡地球的城市燈火 / The night Earth's city lights from the International Space Station for the Claude Desktop Code tab",
+  "plugins": [{ "name": "sparks-of-civilization-theme", "source": "./" }]
+}
