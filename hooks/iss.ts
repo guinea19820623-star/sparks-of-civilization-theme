@@ -6,7 +6,8 @@
 // white along coasts, rivers and roads (NASA's Black Marble 2016), under clouds that the real moon lights as much as
 // its phase allows tonight, with a glint of moonlight on the sea. Each session's first pass comes up over the South
 // China Sea, toward Taiwan, with a typhoon turning off to the right in the Philippine Sea (its eye open, two rain bands
-// winding out of its dense core, lightning all through them); another storm turns in a sea whose season it is.
+// winding out of its dense core, lightning all through them); another storm turns in a sea whose season it is. Both
+// travel, west and then bending poleward, and in a few hours fade away, and new ones are born where storms are born.
 //
 // Out on the dark seas the squid and saury fleets burn in cold white (the Taiwan Strait, the East China Sea, Japan,
 // the Gulf of Thailand, off Argentina and Peru). Toward the magnetic poles the aurora hangs its curtains between 100
@@ -124,6 +125,12 @@ const BASINS = table([
 // rain bands wind (how far round they go for each doubling of the distance from the eye).
 const STORM_SPIN = (2 * PI) / 1500
 const WIND = 1.7
+// How long a storm lives, in seconds of the Earth's own time (the speed hastens it, staying stops it): the typhoon five
+// hours, the other four hours twenty. Each goes along its track in that time, about thirty times faster than life (a
+// real one goes some 20 km an hour), forms, deepens, opens its eye, weakens and is gone, and the next is born where
+// such storms are born; the first of each is already grown, a third of the way along, when the session opens.
+const LIFE0 = 18000
+const LIFE1 = 15600
 // The aurora: the north geomagnetic pole (80.8 N, 72.7 W) and two directions square to it, for the magnetic
 // latitude and longitude of a place; the ovals lie about 61.5 degrees from the magnetic equator, as on a stormy night,
 // so the station sees them over Canada and the North Atlantic, and south of Australia and the Indian Ocean.
@@ -265,28 +272,74 @@ const noise2 = (x: number, y: number, seed: number) => {
   return mix(a, b, uy)
 }
 
-// Storm `which` (0, the typhoon; 1, the other) from the session's number: longitude and latitude (radians), how strong
-// (0.6 to 1: the eye opens from about 0.7) and how large (0.8 to 1.2).
-const storm = (seed: number, which: number) => {
+// Where a storm's track has taken it, s degrees along from where it set off (degrees): longitude and latitude.
+const trackAt = (lon0: number, lat0: number, hem: number, th0: number, k: number, s: number) => {
+  const latD = lat0 + (hem * (cos(th0 - k * s) - cos(th0))) / k
+  const lonD = lon0 + (sin(th0) - sin(th0 - k * s)) / k / cos(((lat0 + latD) * PI) / 360)
+  return vec2(lonD, latD)
+}
+// How much of the world map is land at a place (degrees), read as the view reads it (keep in step with the mod's
+// LAND, which tools/landmask.mjs draws from the same map).
+const shoreAt = (lonD: number, latD: number) => {
+  const t = scene.sample(vec2(mod(lonD + 180, 360) / 480, clamp(((latD * PI) / 180 - SOUTH) / (NORTH - SOUTH), 0.001, 0.999)))
+  return max(smoothstep(0.07, 0.12, t.b), smoothstep(0.15, 0.3, t.r))
+}
+// Storm `which` (0, the typhoon; 1, the other) from the session's number, `T` seconds of the Earth's time into the
+// session: where it is now (longitude and latitude, radians), how strong (up to 0.6 to 1: the eye opens from about
+// 0.7; less while it forms and as it dies, and over land) and how large (0.8 to 1.3; smaller while it forms and dies).
+// Its track bends poleward and then east, as storms recurve round the subtropical high: it sets off toward the west,
+// a little poleward (150 to 175 degrees from east, mirrored in the south), its heading turning 0.7 to 4 degrees for
+// each degree it goes (some barely turn), over 20 to 32 degrees in a life. The first storm of each kind is where it
+// always was at the start; the next ones are drawn afresh: typhoons east of the Philippines (128-146 E, 9-18 N), the
+// other in any of the season's four seas.
+const storm = (seed: number, which: number, T: number) => {
   const south = seed > 127.5 ? 1 : 0
   const r7 = seed - 128 * south
-  const j1 = fract(r7 * 0.618034)
-  const j2 = fract(r7 * 0.754878)
-  const j3 = fract(r7 * 0.56984)
-  const j4 = fract(r7 * 0.414214)
-  const b = BASINS.at(south * 4 + mod(r7, 4))
-  const lonD = which < 0.5 ? (south > 0.5 ? 122.5 + 2.5 * j2 : 125.5 + 2.5 * j2) : b.x + (j4 - 0.5) * 8
-  const latD = which < 0.5 ? (south > 0.5 ? 17 + 3 * j1 : 20 + 4 * j1) : b.y + (j3 - 0.5) * 5
-  const strong = which < 0.5 ? 0.75 + 0.25 * j3 : 0.6 + 0.4 * j1
-  const large = which < 0.5 ? 1 + 0.3 * j4 : 0.8 + 0.4 * j2
-  const lon = (lonD * PI) / 180
-  const lat = (latD * PI) / 180
-  return vec4(lon, lat, strong, large)
+  const ph = T / (which < 0.5 ? LIFE0 : LIFE1) + 0.3
+  const g = floor(ph)
+  const f = ph - g
+  const first = g < 0.5 ? 1 : 0
+  const w = which * 0.5
+  const j1 = fract(r7 * 0.618034 + g * 0.381966 + w)
+  const j2 = fract(r7 * 0.754878 + g * 0.244949 + w)
+  const j3 = fract(r7 * 0.56984 + g * 0.162278 + w)
+  const j4 = fract(r7 * 0.414214 + g * 0.472136 + w)
+  const j5 = fract(r7 * 0.732051 + g * 0.828427 + w)
+  const j6 = fract(r7 * 0.236068 + g * 0.645751 + w)
+  const j7 = fract(r7 * 0.645751 + g * 0.302776 + w)
+  const j8 = fract(r7 * 0.162278 + g * 0.732051 + w)
+  // (the first ones as they always were, from the number alone)
+  const k1 = first > 0.5 ? fract(r7 * 0.618034) : j1
+  const k2 = first > 0.5 ? fract(r7 * 0.754878) : j2
+  const k3 = first > 0.5 ? fract(r7 * 0.56984) : j3
+  const k4 = first > 0.5 ? fract(r7 * 0.414214) : j4
+  const b = BASINS.at(south * 4 + (first > 0.5 ? mod(r7, 4) : floor(j8 * 4)))
+  const lon0 = which < 0.5 ? (first > 0.5 ? (south > 0.5 ? 122.5 : 125.5) + 2.5 * k2 : 128 + 18 * k2) : b.x + (k4 - 0.5) * 8
+  const lat0 = which < 0.5 ? (first > 0.5 ? (south > 0.5 ? 17 + 3 * k1 : 20 + 4 * k1) : 9 + 9 * k1) : b.y + (k3 - 0.5) * 5
+  const strong = which < 0.5 ? 0.75 + 0.25 * k3 : 0.6 + 0.4 * k1
+  const large = which < 0.5 ? 1 + 0.3 * k4 : 0.8 + 0.4 * k2
+  // along its track: how far it has gone (degrees) from where it was at the start or was born
+  const hem = lat0 > 0 ? 1 : -1
+  const th0 = ((150 + 25 * j5) * PI) / 180
+  const k = (0.7 + 3.3 * j6) * (PI / 180)
+  const s = (20 + 12 * j7) * (f - 0.3 * first)
+  const p = trackAt(lon0, lat0, hem, th0, k, s)
+  // how much of the last two degrees of its track (about twenty minutes) lay over land: ashore it loses its warm sea,
+  // fills its eye and frays; out over the sea again it slowly gathers itself
+  let ashore = 0
+  for (const m of range(4)) {
+    const q = trackAt(lon0, lat0, hem, th0, k, s - 0.75 * m)
+    ashore = ashore + shoreAt(q.x - 0.3, q.y - 0.3) + shoreAt(q.x + 0.3, q.y - 0.3) + shoreAt(q.x - 0.3, q.y + 0.3) + shoreAt(q.x + 0.3, q.y + 0.3)
+  }
+  const land = ashore / 16
+  // it deepens in its first sixth and fades in its last third
+  const live = smoothstep(0, 0.15, f) * smoothstep(1, 0.7, f)
+  return vec4((p.x * PI) / 180, (p.y * PI) / 180, strong * live * (1 - 0.8 * land), large * (0.5 + 0.5 * live) * (1 - 0.2 * land))
 }
 // The same storm as the view reads it, worked out once a frame: its centre on the Earth (unit length) and how strong
 // (`part` 0), or its east (x, y) with how large and which way it turns, 1 counterclockwise (north) or -1 (`part` 1).
-const stormTexel = (seed: number, which: number, part: number) => {
-  const s = storm(seed, which)
+const stormTexel = (seed: number, which: number, part: number, T: number) => {
+  const s = storm(seed, which, T)
   return part < 0.5
     ? vec4(cos(s.y) * cos(s.x), cos(s.y) * sin(s.x), sin(s.y), s.z)
     : vec4(-sin(s.x), cos(s.x), s.w, s.y > 0 ? 1 : -1)
@@ -321,11 +374,13 @@ const cyclone = (Qx: number, Qy: number, Qz: number, c: vec4, e: vec4, w1: numbe
   const wall = smoothstep(eye * 1.1, 0, abs(r - 1.75 * eye)) * opened
   // a thin veil of cirrus spread over it all, frayed
   const veil = smoothstep(1.25 * rb, 0.5 * rb, r) * (0.06 + 0.2 * arm)
-  const cover = max(thick * (0.75 + 0.25 * w1), veil) * hole
-  const keep = 1 - 0.85 * smoothstep(1.35 * rb, 0.95 * rb, r)
+  // (a storm being born or dying is there only in part)
+  const live = smoothstep(0.05, 0.4, strong)
+  const cover = max(thick * (0.75 + 0.25 * w1), veil) * hole * live
+  const keep = 1 - 0.85 * smoothstep(1.35 * rb, 0.95 * rb, r) * live
   // the inner face of the wall that looks toward the moon (the far side from it)
   const face = clamp(-(u * me + v * mn) / r, 0, 1)
-  return vec4(cover, keep, thick * hole, wall * face)
+  return vec4(cover, keep, thick * hole * live, wall * face)
 }
 
 // One layer of grains of light on cells `cs` across (ground units), a pixel being `pix` there: a point in each cell,
@@ -406,8 +461,9 @@ const clouds: Buffer = buffer({ size: [1280, 640], filter: 'mipmap', once: true 
 //   15 the station's way ahead (for the satellites)
 //   16 whether the pad is held, how far it turns the view (aside, down), how long ago it was let go
 //   17 where the mod aimed the view when the pad was pressed, and where the press began
-//   18 how much of the pad's turn still holds the view (1 till the mod's aim arrives), whether that aim has arrived
-//   19, 20 the typhoon (its centre and how strong; its east, how large, which way it turns), 21, 22 the other storm
+//   18 how much of the pad's turn still holds the view (1 till the mod's aim arrives), whether that aim has arrived,
+//      and how many seconds the speed has carried the Earth on beyond plain time (for the storms' clock)
+//   19, 20 the typhoon now (its centre and how strong; its east, how large, which way it turns), 21, 22 the other storm
 const rig: Buffer = buffer({ size: [23, 1], float: 32, filter: 'nearest' }, p => {
   const i = p.cell.x
   const s7 = rig.at(vec2(7, 0))
@@ -430,6 +486,8 @@ const rig: Buffer = buffer({ size: [23, 1], float: 32, filter: 'nearest' }, p =>
   const cloudS = first ? cloudOn : s8.w + (cloudOn - s8.w) * (1 - exp(-dt * 2))
   const du = first ? 0 : fract(s8.x + (dt * (rateS - 1)) / PERIOD)
   const de = first ? 0 : mod(s8.y + dt * (rateS - 1) * SPIN, 2 * PI)
+  // the seconds the speed has carried the Earth beyond plain time, unwrapped (the storms' clock is the time and this)
+  const ahead = first ? 0 : s18.z + dt * (rateS - 1)
 
   // The press: one that starts on the bare backdrop takes the stick until it lifts; one over the app is the app's.
   let held = 0
@@ -663,9 +721,9 @@ const rig: Buffer = buffer({ size: [23, 1], float: 32, filter: 'nearest' }, p =>
       return vec4(pAimY, pAimP, pox, poy)
     }
     if (i < 18.5) {
-      return vec4(padW, arrived, 0, 1)
+      return vec4(padW, arrived, ahead, 1)
     }
-    return stormTexel(seed, i > 20.5 ? 1 : 0, mod(i - 19, 2))
+    return stormTexel(seed, i > 20.5 ? 1 : 0, mod(i - 19, 2), time + ahead)
   }
   // a new palette each time the station crosses the equator, toward the next pole's aurora
   if (i < 14.5) {

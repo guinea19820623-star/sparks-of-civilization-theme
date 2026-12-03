@@ -2,6 +2,7 @@ import type { EngineInterface, Register, ThemeSetArgs } from 'claude-code'
 
 import { makeColors } from './make-colors.js'
 import { MOBILE } from './mobile.js'
+import { LAND } from './land.js'
 import { NIGHT } from './night.js'
 import { PLACES, ZONES } from './places.js'
 
@@ -12,8 +13,9 @@ import { PLACES, ZONES } from './places.js'
 // the real moon as far as its phase allows, now and then a flash of lightning inside them. Each session's first pass
 // comes up over the South China Sea and crosses Taiwan four minutes in, then goes on toward Japan and round the world.
 // A typhoon turns in the Philippine Sea off to the right of that pass, its eye open, its rain bands winding out and
-// lightning all through them; another storm turns in a sea whose season it is; where each lies is drawn here once a
-// session and sent to the shader with the clouds, so a click on one says what it is.
+// lightning all through them; another storm turns in a sea whose season it is. Both travel west and bend poleward,
+// and in a few hours fade, and new ones are born; the number they come from is drawn here once a session and sent to
+// the shader with the clouds, and both sides reckon them alike, so a click on one says what it is and where it heads.
 // On the dark seas the fishing fleets burn white; toward the poles hang aurora curtains in one of four palettes, new
 // each half orbit; a train of Starlink satellites passes now and then, and meteors burn up below, more of them (and a
 // toast to say so) on the nights of the great meteor showers.
@@ -137,7 +139,23 @@ const BASINS: readonly (readonly [number, number, string, string])[] = [
   [-60, 20, '颶風', 'hurricane'], [-108, 15, '颶風', 'hurricane'], [88, 16, '氣旋', 'cyclone'], [-72, 26, '颶風', 'hurricane'],
   [70, -14, '氣旋', 'cyclone'], [54, -17, '氣旋', 'cyclone'], [155, -16, '氣旋', 'cyclone'], [117, -15, '氣旋', 'cyclone'],
 ]
-export type Storm = { lat: number; lon: number; strong: number; large: number; zh: string; en: string }
+// where it is (degrees), how strong and large now, how much of it is there (0 being born or gone, 1 grown), how far
+// through its life (0 to 1), which way it heads (degrees from east, counterclockwise), how much of its last stretch
+// lay over land (0 to 1), and what it is called
+export type Storm = {
+  lat: number
+  lon: number
+  strong: number
+  large: number
+  live: number
+  age: number
+  heading: number
+  land: number
+  zh: string
+  en: string
+}
+// How long a storm lives, in seconds of the Earth's time (keep in step with LIFE0 and LIFE1 in hooks/iss.ts).
+const LIFE = [18000, 15600] as const
 
 // The number drawn for a session's storms: 128 and up in the southern seas' season.
 export function stormSeed(ms: number, random: number): number {
@@ -147,28 +165,117 @@ export function stormSeed(ms: number, random: number): number {
   return south + Math.min(127, Math.floor(random * 128))
 }
 
-// The two storms a session's number makes: where (degrees), how strong (0.6 to 1) and how large (0.8 to 1.3).
-export function storms(seed: number): Storm[] {
+// The two storms a session's number makes, `T` seconds of the Earth's time into the session (the shader's time and
+// what the speed has carried it on): each travels its track, deepens, fades, and the next is born afresh (the same
+// reckoning as storm() in hooks/iss.ts, which see).
+export function storms(seed: number, T = 0): Storm[] {
+  return [stormAt(seed, 0, T), stormAt(seed, 1, T)]
+}
+
+function stormAt(seed: number, which: number, T: number): Storm {
+  const fr = (x: number) => x - Math.floor(x)
+  const smooth = (a: number, b: number, x: number) => {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)))
+    return t * t * (3 - 2 * t)
+  }
   const south = seed > 127.5 ? 1 : 0
   const r7 = seed - 128 * south
-  const fr = (x: number) => x - Math.floor(x)
-  const j1 = fr(r7 * 0.618034)
-  const j2 = fr(r7 * 0.754878)
-  const j3 = fr(r7 * 0.56984)
-  const j4 = fr(r7 * 0.414214)
-  const [bx, by, zh, en] = BASINS[south * 4 + (r7 % 4)] ?? [70, -14, '氣旋', 'cyclone']
+  const ph = T / (LIFE[which] ?? LIFE[0]) + 0.3
+  const g = Math.floor(ph)
+  const f = ph - g
+  const first = g < 0.5
+  const w = which * 0.5
+  const j1 = fr(r7 * 0.618034 + g * 0.381966 + w)
+  const j2 = fr(r7 * 0.754878 + g * 0.244949 + w)
+  const j3 = fr(r7 * 0.56984 + g * 0.162278 + w)
+  const j4 = fr(r7 * 0.414214 + g * 0.472136 + w)
+  const j5 = fr(r7 * 0.732051 + g * 0.828427 + w)
+  const j6 = fr(r7 * 0.236068 + g * 0.645751 + w)
+  const j7 = fr(r7 * 0.645751 + g * 0.302776 + w)
+  const j8 = fr(r7 * 0.162278 + g * 0.732051 + w)
+  const k1 = first ? fr(r7 * 0.618034) : j1
+  const k2 = first ? fr(r7 * 0.754878) : j2
+  const k3 = first ? fr(r7 * 0.56984) : j3
+  const k4 = first ? fr(r7 * 0.414214) : j4
+  const [bx, by, bzh, ben] = BASINS[south * 4 + (first ? r7 % 4 : Math.floor(j8 * 4))] ?? [70, -14, '氣旋', 'cyclone']
+  const typhoon = which < 0.5
+  const lon0 = typhoon ? (first ? (south ? 122.5 : 125.5) + 2.5 * k2 : 128 + 18 * k2) : bx + (k4 - 0.5) * 8
+  const lat0 = typhoon ? (first ? (south ? 17 + 3 * k1 : 20 + 4 * k1) : 9 + 9 * k1) : by + (k3 - 0.5) * 5
+  const strong = typhoon ? 0.75 + 0.25 * k3 : 0.6 + 0.4 * k1
+  const large = typhoon ? 1 + 0.3 * k4 : 0.8 + 0.4 * k2
+  const hem = lat0 > 0 ? 1 : -1
+  const th0 = (150 + 25 * j5) * R
+  const k = (0.7 + 3.3 * j6) * R
+  const s = (20 + 12 * j7) * (f - (first ? 0.3 : 0))
+  const trackAt = (d: number) => {
+    const la = lat0 + (hem * (Math.cos(th0 - k * d) - Math.cos(th0))) / k
+    return [lon0 + (Math.sin(th0) - Math.sin(th0 - k * d)) / k / Math.cos((lat0 + la) * R * 0.5), la] as const
+  }
+  const [lon, lat] = trackAt(s)
+  // how much of its last two degrees lay over land (the shader reads the map itself, the mod its LAND)
+  let ashore = 0
+  for (let m = 0; m < 4; m++) {
+    const [x, y] = trackAt(s - 0.75 * m)
+    ashore += landAt(x - 0.3, y - 0.3) + landAt(x + 0.3, y - 0.3) + landAt(x - 0.3, y + 0.3) + landAt(x + 0.3, y + 0.3)
+  }
+  const land = ashore / 16
+  const live = smooth(0, 0.15, f) * (1 - smooth(0.7, 1, f))
 
-  return [
-    {
-      lon: south ? 122.5 + 2.5 * j2 : 125.5 + 2.5 * j2,
-      lat: south ? 17 + 3 * j1 : 20 + 4 * j1,
-      strong: 0.75 + 0.25 * j3,
-      large: 1 + 0.3 * j4,
-      zh: '颱風',
-      en: 'typhoon',
-    },
-    { lon: bx + (j4 - 0.5) * 8, lat: by + (j3 - 0.5) * 5, strong: 0.6 + 0.4 * j1, large: 0.8 + 0.4 * j2, zh, en },
-  ]
+  return {
+    lon,
+    lat,
+    strong: strong * live * (1 - 0.8 * land),
+    large: large * (0.5 + 0.5 * live) * (1 - 0.2 * land),
+    live,
+    age: f,
+    heading: (hem * (th0 - k * s)) / R,
+    land,
+    zh: typhoon ? '颱風' : bzh,
+    en: typhoon ? 'typhoon' : ben,
+  }
+}
+
+// The land the storms feel, unpacked once: half a degree square, 80 N to 60 S from 180 W, 0 sea to 9 land.
+let shore: Uint8Array | undefined
+function landAt(lon: number, lat: number): number {
+  if (shore === undefined) {
+    shore = new Uint8Array(720 * 280)
+    let at = 0
+    for (let i = 0; i + 2 < LAND.length; i += 3) {
+      const n = parseInt(LAND.slice(i + 1, i + 3), 36) + 1
+      shore.fill(Number(LAND[i]), at, at + n)
+      at += n
+    }
+  }
+  const map = shore
+  const fx = (((lon + 180) % 360) + 360) % 360 * 2 - 0.5
+  const fy = (80 - lat) * 2 - 0.5
+  const x0 = Math.floor(fx)
+  const y0 = Math.floor(fy)
+  const cell = (x: number, y: number) => (map[Math.min(279, Math.max(0, y)) * 720 + (((x % 720) + 720) % 720)] ?? 0) / 9
+  const tx = fx - x0
+  const ty = fy - y0
+
+  return (cell(x0, y0) * (1 - tx) + cell(x0 + 1, y0) * tx) * (1 - ty) + (cell(x0, y0 + 1) * (1 - tx) + cell(x0 + 1, y0 + 1) * tx) * ty
+}
+
+// Which way a storm heads, in Chinese and English, from its heading (degrees from east, counterclockwise).
+const HEADINGS = [
+  ['東', 'east'], ['東北', 'north-east'], ['北', 'north'], ['西北', 'north-west'],
+  ['西', 'west'], ['西南', 'south-west'], ['南', 'south'], ['東南', 'south-east'],
+] as const
+function going(s: Storm): string {
+  const [zh, en] = HEADINGS[(((Math.round(s.heading / 45) % 8) + 8) % 8)] ?? HEADINGS[4]
+  const stage =
+    s.land > 0.3
+      ? ['，登陸後減弱', ', weakening over land']
+      : s.age < 0.15
+        ? ['，正在增強', ', deepening']
+        : s.age > 0.7
+          ? ['，逐漸減弱', ', weakening']
+          : ['', '']
+
+  return `往${zh}移動${stage[0]} · moving ${en}${stage[1]}`
 }
 
 // What a storm makes of the ground at Q (unit length): its eye, its dense core, a rain band, or nothing.
@@ -177,7 +284,8 @@ export function stormWords(Q: Vec, list: readonly Storm[]): string | undefined {
     const lon = s.lon * R
     const lat = s.lat * R
     const c: Vec = [Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat)]
-    if (dot(Q, c) <= 0) {
+    // (one being born or gone is too faint to name)
+    if (dot(Q, c) <= 0 || s.live < 0.25) {
       continue
     }
     const u = -Q[0] * Math.sin(lon) + Q[1] * Math.cos(lon)
@@ -186,13 +294,13 @@ export function stormWords(Q: Vec, list: readonly Storm[]): string | undefined {
     const eye = 0.0032 * (1.25 - 0.35 * s.strong)
     const name = s.zh === '颱風' ? '颱風 Typhoon' : s.zh === '颶風' ? '颶風 Hurricane' : '熱帶氣旋 Tropical cyclone'
     if (r < 2.4 * eye && s.strong > 0.7) {
-      return `${s.zh}眼 · the eye of the ${s.en} · 中心風平浪靜，四周的眼牆是最猛烈的雷雨 · calm inside, the fiercest storms in the wall round it`
+      return `${s.zh}眼 · the eye of the ${s.en} · 中心風平浪靜，四周的眼牆是最猛烈的雷雨 · calm inside, the fiercest storms in the wall round it · ${going(s)}`
     }
     if (r < 0.022 * s.large * 1.2) {
-      return `${name} · 中心的密雲，雲頂高達 15 公里，閃電不斷 · its dense core, the tops 15 km up, lightning all through`
+      return `${name} · 中心的密雲，雲頂高達 15 公里，閃電不斷 · its dense core, the tops 15 km up, lightning all through · ${going(s)}`
     }
     if (r < 0.085 * s.large) {
-      return `${name}的螺旋雨帶 · a rain band winding into the ${s.en}`
+      return `${name}的螺旋雨帶 · a rain band winding into the ${s.en} · ${going(s)}`
     }
   }
 
@@ -595,7 +703,7 @@ export function facing(st: Show, now: number, ms: number): string | undefined {
   const later = now + 1500
   const tau = (later - s.t0) / 1000
   const drift = drive(s, later).drift
-  const sky = { start: st.start, node: st.node, sun: st.sun, moon: st.moon, storms: st.clouds ? storms(st.seed ?? 0) : undefined }
+  const sky = { start: st.start, node: st.node, sun: st.sun, moon: st.moon, storms: st.clouds ? storms(st.seed ?? 0, tau + drift) : undefined }
   const cam = camera(sky.start, sky.node, tau, drift, st.aim)
   const up = unit(cam.P)
   const east = unit(cross([0, 0, 1], up))
@@ -617,7 +725,7 @@ export function click(st: Show, x: number, y: number, now: number, ms: number): 
   }
   const tau = (now - s.t0) / 1000
   const drift = drive(s, now).drift
-  const sky = { start: st.start, node: st.node, sun: st.sun, moon: st.moon, storms: st.clouds ? storms(st.seed ?? 0) : undefined }
+  const sky = { start: st.start, node: st.node, sun: st.sun, moon: st.moon, storms: st.clouds ? storms(st.seed ?? 0, tau + drift) : undefined }
   const prev = st.tap
 
   if (prev !== undefined && now - prev.at < TWICE.ms && Math.abs(x - prev.x) <= TWICE.near && Math.abs(y - prev.y) <= TWICE.near) {
