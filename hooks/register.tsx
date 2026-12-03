@@ -11,6 +11,9 @@ import { PLACES, ZONES } from './places.js'
 // 3 km for the world and 500 m for Taiwan, read from the Svg under it), hills and mountains in relief, clouds lit by
 // the real moon as far as its phase allows, now and then a flash of lightning inside them. Each session's first pass
 // comes up over the South China Sea and crosses Taiwan four minutes in, then goes on toward Japan and round the world.
+// A typhoon turns in the Philippine Sea off to the right of that pass, its eye open, its rain bands winding out and
+// lightning all through them; another storm turns in a sea whose season it is; where each lies is drawn here once a
+// session and sent to the shader with the clouds, so a click on one says what it is.
 // On the dark seas the fishing fleets burn white; toward the poles hang aurora curtains in one of four palettes, new
 // each half orbit; a train of Starlink satellites passes now and then, and meteors burn up below, more of them (and a
 // toast to say so) on the nights of the great meteor showers.
@@ -19,9 +22,9 @@ import { PLACES, ZONES } from './places.js'
 // where it is (clouds, lightning and aurora go on); the ✥ pad beside them turns the view as it is dragged and keeps it
 // there when let go, and Look ahead turns it back. A click on the bare backdrop rings the place under it in gold, named
 // here (Natural Earth's places, in Chinese and English, with its country, how many live there, the time there and how
-// far it is), or tells the moon's phase, or what the green band is; a double click on the ground turns the view onto
-// it and holds it there, one on the sky looks ahead again; a drag on the backdrop itself is a stick for a quick peek
-// aside, easing back when let go.
+// far it is, and the storm, if one is there), or tells the moon's phase, or what the green band is; a double click on
+// the ground turns the view onto it and holds it there, one on the sky looks ahead again; a drag on the backdrop
+// itself is a stick for a quick peek aside, easing back when let go.
 
 const SCENE = 'sparks-of-civilization'
 
@@ -127,6 +130,75 @@ const FLEETS: readonly (readonly [number, number, number, number])[] = [
   [106.0, 116.0, -7.0, -3.0], [-62.5, -57.5, -47.5, -40.5], [-84.0, -78.0, -20.0, -10.0],
 ]
 
+// The storms (keep in step with storm() and cyclone() in hooks/iss.ts): a typhoon in the Philippine Sea that the first
+// pass sees off to the right, and one more where it is the season: four seas of the north (May to October), four of
+// the south (November to April), as longitude and latitude, with what a storm is called there.
+const BASINS: readonly (readonly [number, number, string, string])[] = [
+  [-60, 20, '颶風', 'hurricane'], [-108, 15, '颶風', 'hurricane'], [88, 16, '氣旋', 'cyclone'], [-72, 26, '颶風', 'hurricane'],
+  [70, -14, '氣旋', 'cyclone'], [54, -17, '氣旋', 'cyclone'], [155, -16, '氣旋', 'cyclone'], [117, -15, '氣旋', 'cyclone'],
+]
+export type Storm = { lat: number; lon: number; strong: number; large: number; zh: string; en: string }
+
+// The number drawn for a session's storms: 128 and up in the southern seas' season.
+export function stormSeed(ms: number, random: number): number {
+  const month = new Date(ms).getUTCMonth()
+  const south = month >= 10 || month <= 3 ? 128 : 0
+
+  return south + Math.min(127, Math.floor(random * 128))
+}
+
+// The two storms a session's number makes: where (degrees), how strong (0.6 to 1) and how large (0.8 to 1.3).
+export function storms(seed: number): Storm[] {
+  const south = seed > 127.5 ? 1 : 0
+  const r7 = seed - 128 * south
+  const fr = (x: number) => x - Math.floor(x)
+  const j1 = fr(r7 * 0.618034)
+  const j2 = fr(r7 * 0.754878)
+  const j3 = fr(r7 * 0.56984)
+  const j4 = fr(r7 * 0.414214)
+  const [bx, by, zh, en] = BASINS[south * 4 + (r7 % 4)] ?? [70, -14, '氣旋', 'cyclone']
+
+  return [
+    {
+      lon: south ? 122.5 + 2.5 * j2 : 125.5 + 2.5 * j2,
+      lat: south ? 17 + 3 * j1 : 20 + 4 * j1,
+      strong: 0.75 + 0.25 * j3,
+      large: 1 + 0.3 * j4,
+      zh: '颱風',
+      en: 'typhoon',
+    },
+    { lon: bx + (j4 - 0.5) * 8, lat: by + (j3 - 0.5) * 5, strong: 0.6 + 0.4 * j1, large: 0.8 + 0.4 * j2, zh, en },
+  ]
+}
+
+// What a storm makes of the ground at Q (unit length): its eye, its dense core, a rain band, or nothing.
+export function stormWords(Q: Vec, list: readonly Storm[]): string | undefined {
+  for (const s of list) {
+    const lon = s.lon * R
+    const lat = s.lat * R
+    const c: Vec = [Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat)]
+    if (dot(Q, c) <= 0) {
+      continue
+    }
+    const u = -Q[0] * Math.sin(lon) + Q[1] * Math.cos(lon)
+    const v = -Q[0] * Math.sin(lat) * Math.cos(lon) - Q[1] * Math.sin(lat) * Math.sin(lon) + Q[2] * Math.cos(lat)
+    const r = Math.hypot(u, v)
+    const eye = 0.0032 * (1.25 - 0.35 * s.strong)
+    const name = s.zh === '颱風' ? '颱風 Typhoon' : s.zh === '颶風' ? '颶風 Hurricane' : '熱帶氣旋 Tropical cyclone'
+    if (r < 2.4 * eye && s.strong > 0.7) {
+      return `${s.zh}眼 · the eye of the ${s.en} · 中心風平浪靜，四周的眼牆是最猛烈的雷雨 · calm inside, the fiercest storms in the wall round it`
+    }
+    if (r < 0.022 * s.large * 1.2) {
+      return `${name} · 中心的密雲，雲頂高達 15 公里，閃電不斷 · its dense core, the tops 15 km up, lightning all through`
+    }
+    if (r < 0.085 * s.large) {
+      return `${name}的螺旋雨帶 · a rain band winding into the ${s.en}`
+    }
+  }
+
+  return undefined
+}
+
 const add = (a: Vec, b: Vec): Vec => [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 const scale = (a: Vec, k: number): Vec => [a[0] * k, a[1] * k, a[2] * k]
 const dot = (a: Vec, b: Vec) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -144,7 +216,7 @@ const PITCH_HI = Math.floor((Math.acos(1 / ORBIT.radius) + Math.atan(CAM.fov) - 
 // The ranges of the shader's values (keep in step with hooks/iss.ts). The app rounds each value to 10 bits of its
 // range (1023 steps) and glides from one to the next, so each value says one thing, and the mod reckons with the
 // value as the shader gets it: 0.6 to 0.9 packed the orbit and, in 0.9, the aim with the clouds, and lost them.
-export const RANGES = { yaw: [-180, 180], pitch: [-60, 60], rate: [0, 31], cloud: [0, 3] } as const
+export const RANGES = { yaw: [-180, 180], pitch: [-60, 60], rate: [0, 31], cloud: [0, 1023] } as const
 export const onGrid = (v: number, [lo, hi]: readonly [number, number]) =>
   lo + (Math.round(((Math.max(lo, Math.min(hi, v)) - lo) / (hi - lo)) * 1023) / 1023) * (hi - lo)
 
@@ -381,6 +453,8 @@ export type Show = {
   aim: Aim
   tap?: { at: number; x: number; y: number }
   shower?: string
+  // the number drawn for this session's storms (0 to 255)
+  seed?: number
   shown?: { id: string; t0: number; since: number; from: number; to: number; drift: number }
 }
 
@@ -413,14 +487,14 @@ function steer($: EngineInterface, st: Show, change: { speed?: number; stay?: bo
 }
 
 // What the shader is told besides the moon and the sun: where the view is aimed, the speed, and whether the clouds
-// show (1) and it is a meteor shower's night (2). Each lands on a whole step of its range: the speeds 1, 10 and 30 are
+// show (1) and it is a meteor shower's night (2), with 4 times the number drawn for the session's storms. Each lands on a whole step of its range: the speeds 1, 10 and 30 are
 // 33, 330 and 990 steps of 31, and the aim is put on its step by the double click that sets it.
 export function skyValues(st: Show) {
   return {
     yaw: onGrid(st.aim.yaw, RANGES.yaw),
     pitch: onGrid(st.aim.pitch, RANGES.pitch),
     rate: pace(st),
-    cloud: (st.clouds ? 1 : 0) + (st.shower !== undefined ? 2 : 0),
+    cloud: (st.seed ?? 0) * 4 + (st.clouds ? 1 : 0) + (st.shower !== undefined ? 2 : 0),
   }
 }
 
@@ -428,7 +502,7 @@ export function skyValues(st: Show) {
 // the station `drift` seconds on and the view turned by `aim`: a place (with the time there at `ms`), the sea, the
 // moon's phase, the airglow, or nothing.
 export function lookAt(
-  sky: { start: number; node: number; sun: Vec; moon: Vec },
+  sky: { start: number; node: number; sun: Vec; moon: Vec; storms?: readonly Storm[] },
   tau: number,
   drift: number,
   x: number,
@@ -446,7 +520,10 @@ export function lookAt(
     const reach = Math.max(12, (t * EARTH_KM * 0.02) / mu)
     const i = placeAt(Q, reach)
 
-    return i < 0 ? seaWords(Q, t * EARTH_KM) : placeWords(i, t * EARTH_KM, ms)
+    const ground = i < 0 ? seaWords(Q, t * EARTH_KM) : placeWords(i, t * EARTH_KM, ms)
+    const storm = sky.storms === undefined ? undefined : stormWords(Q, sky.storms)
+
+    return storm === undefined ? ground : `${storm} · ${ground}`
   }
   // Off the Earth: the moon (drawn larger than life), or the green band of airglow on the limb.
   const M = unit(sky.moon)
@@ -518,7 +595,7 @@ export function facing(st: Show, now: number, ms: number): string | undefined {
   const later = now + 1500
   const tau = (later - s.t0) / 1000
   const drift = drive(s, later).drift
-  const sky = { start: st.start, node: st.node, sun: st.sun, moon: st.moon }
+  const sky = { start: st.start, node: st.node, sun: st.sun, moon: st.moon, storms: st.clouds ? storms(st.seed ?? 0) : undefined }
   const cam = camera(sky.start, sky.node, tau, drift, st.aim)
   const up = unit(cam.P)
   const east = unit(cross([0, 0, 1], up))
@@ -540,7 +617,7 @@ export function click(st: Show, x: number, y: number, now: number, ms: number): 
   }
   const tau = (now - s.t0) / 1000
   const drift = drive(s, now).drift
-  const sky = { start: st.start, node: st.node, sun: st.sun, moon: st.moon }
+  const sky = { start: st.start, node: st.node, sun: st.sun, moon: st.moon, storms: st.clouds ? storms(st.seed ?? 0) : undefined }
   const prev = st.tap
 
   if (prev !== undefined && now - prev.at < TWICE.ms && Math.abs(x - prev.x) <= TWICE.near && Math.abs(y - prev.y) <= TWICE.near) {
@@ -651,6 +728,7 @@ export const register: Register = (on) => {
       $.ui.toast(unpainted)
     }
     await lookUp($, st)
+    st.seed = stormSeed(await $.clock.now(), Math.random())
     const pass = passOver(HOME.lat, HOME.lon, HOME.at)
     st.node = pass.node
     st.start = pass.start
@@ -801,7 +879,7 @@ export const register: Register = (on) => {
           ...skyValues(st),
         }}
       >
-        <Svg source={NIGHT} alt="夜裡的世界地圖：深藍的陸地上，城市燈火像金色的細沙，沿著海岸與河流串成光帶；右邊是更細的台灣" />
+        <Svg source={NIGHT} alt="夜裡的世界地圖：深藍的陸地上，城市燈火像金色的細沙，沿著海岸與河流串成光帶；右邊金框裡是更細的台灣，下方題著「文明的星火 Sparks of Civilization」" />
       </Shader>
     )
   })

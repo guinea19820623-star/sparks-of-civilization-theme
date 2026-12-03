@@ -1,7 +1,7 @@
 {
   "name": "sparks-of-civilization-theme",
-  "version": "1.0.0",
-  "description": "文明的星火：從國際太空站看夜裡的地球，在 GPU 上即時畫出。城市燈火沿著海岸與道路迎面轉過來，雲裡偶爾閃電，海上有漁火、極地有極光，Starlink 列車與流星劃過；點地面說出地名，拖曳輸入框上方的 ✥ 轉頭看並停在那裡。Sparks of Civilization: the night side of the Earth from the International Space Station for the Claude Desktop Code tab, drawn live on the GPU. City lights strung along coasts and roads stream toward you, lightning flickers inside the clouds, fishing fleets glow at sea, aurora hangs toward the poles, and Starlink trains and meteors pass; click the ground to hear its name, and drag the ✥ pad above the prompt to look around and stay there.",
+  "version": "1.1.0",
+  "description": "文明的星火：從國際太空站看夜裡的地球，在 GPU 上即時畫出。城市燈火沿著海岸與道路迎面轉過來，雲裡偶爾閃電，菲律賓海上轉著颱風，海上有漁火、極地有極光，Starlink 列車與流星劃過；點地面說出地名，拖曳輸入框上方的 ✥ 轉頭看並停在那裡。Sparks of Civilization: the night side of the Earth from the International Space Station for the Claude Desktop Code tab, drawn live on the GPU. City lights strung along coasts and roads stream toward you, lightning flickers inside the clouds, a typhoon turns in the Philippine Sea, fishing fleets glow at sea, aurora hangs toward the poles, and Starlink trains and meteors pass; click the ground to hear its name, and drag the ✥ pad above the prompt to look around and stay there.",
   "author": {
     "name": "guinea19820623-star",
     "url": "https://github.com/guinea19820623-star"

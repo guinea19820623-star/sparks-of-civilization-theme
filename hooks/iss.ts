@@ -3,9 +3,10 @@
 // The view rides a low orbit, 420 km up, round once in about 93 minutes, looking ahead and a little aside, so the
 // curve of the Earth crosses the top of the window under a thin green band of airglow and the ground streams toward
 // you underneath. It is always night down there: what turns into view are the world's cities, grains of gold and
-// white along coasts, rivers and roads (NASA's Black Marble 2016), under drifting clouds that the real moon lights as
-// much as its phase allows tonight, with a glint of moonlight on the sea. Each session's first pass comes up over the
-// South China Sea, toward Taiwan.
+// white along coasts, rivers and roads (NASA's Black Marble 2016), under clouds that the real moon lights as much as
+// its phase allows tonight, with a glint of moonlight on the sea. Each session's first pass comes up over the South
+// China Sea, toward Taiwan, with a typhoon turning off to the right in the Philippine Sea (its eye open, two rain bands
+// winding out of its dense core, lightning all through them); another storm turns in a sea whose season it is.
 //
 // Out on the dark seas the squid and saury fleets burn in cold white (the Taiwan Strait, the East China Sea, Japan,
 // the Gulf of Thailand, off Argentina and Peru). Toward the magnetic poles the aurora hangs its curtains between 100
@@ -33,11 +34,13 @@ import type { Buffer } from 'claude-code/shader'
 // The moon and the sun, as longitude and latitude in Earth-fixed axes (the sun only gives the moon its phase: the
 // ground is always seen by night); where the mod has the view turned, degrees aside (to the right) and down from the
 // usual view; how many times faster than life it goes; whether the clouds are shown (0 or 1), and 2 more on a night of
-// a meteor shower. The app rounds each to 10 bits of its range and glides from one to the next, so none packs two
-// things that a glide would mix, and the speeds (1, 10, 30) fall on whole steps of 31/1023.
+// a meteor shower, and 4 times the number the mod drew for this session's storms (0 to 255, which stays put all
+// session). The app rounds each to 10 bits of its range and glides from one to the next, so none packs two things that
+// a glide would mix (the clouds' steps are whole numbers, and a glide of one step leaves the storms' number as it is),
+// and the speeds (1, 10, 30) fall on whole steps of 31/1023.
 const sky = values({
   mlon: [-3.1416, 3.1416], mlat: [-1.5708, 1.5708], slon: [-3.1416, 3.1416], slat: [-1.5708, 1.5708],
-  yaw: [-180, 180], pitch: [-60, 60], rate: [0, 31], cloud: [0, 3],
+  yaw: [-180, 180], pitch: [-60, 60], rate: [0, 31], cloud: [0, 1023],
 })
 
 // The orbit (keep in step with the mod): radius in Earth radii (420 km up), inclination, period, the Earth's turn a
@@ -108,6 +111,19 @@ const FLEETS = table([
   [-62.5, -57.5, -47.5, -40.5],
   [-84.0, -78.0, -20.0, -10.0],
 ])
+// The storms (keep in step with the mod's storms()): from the number the mod draws each session (128 and up from
+// November to April, the southern seas' season), a typhoon in the Philippine Sea that the first pass sees off to the
+// right, further south out of season, and one more in a sea whose season it is (longitude, latitude, degrees): the
+// Atlantic east of the islands, the eastern Pacific, the Bay of Bengal, off the Bahamas; then the southern Indian
+// Ocean, east of Madagascar, the Coral Sea, off north-west Australia.
+const BASINS = table([
+  [-60, 20], [-108, 15], [88, 16], [-72, 26],
+  [70, -14], [54, -17], [155, -16], [117, -15],
+])
+// How fast a storm's clouds turn (radians a second: a turn in 25 minutes, faster than life so it shows), and how its
+// rain bands wind (how far round they go for each doubling of the distance from the eye).
+const STORM_SPIN = (2 * PI) / 1500
+const WIND = 1.7
 // The aurora: the north geomagnetic pole (80.8 N, 72.7 W) and two directions square to it, for the magnetic
 // latitude and longitude of a place; the ovals lie about 61.5 degrees from the magnetic equator, as on a stormy night,
 // so the station sees them over Canada and the North Atlantic, and south of Australia and the Indian Ocean.
@@ -249,6 +265,69 @@ const noise2 = (x: number, y: number, seed: number) => {
   return mix(a, b, uy)
 }
 
+// Storm `which` (0, the typhoon; 1, the other) from the session's number: longitude and latitude (radians), how strong
+// (0.6 to 1: the eye opens from about 0.7) and how large (0.8 to 1.2).
+const storm = (seed: number, which: number) => {
+  const south = seed > 127.5 ? 1 : 0
+  const r7 = seed - 128 * south
+  const j1 = fract(r7 * 0.618034)
+  const j2 = fract(r7 * 0.754878)
+  const j3 = fract(r7 * 0.56984)
+  const j4 = fract(r7 * 0.414214)
+  const b = BASINS.at(south * 4 + mod(r7, 4))
+  const lonD = which < 0.5 ? (south > 0.5 ? 122.5 + 2.5 * j2 : 125.5 + 2.5 * j2) : b.x + (j4 - 0.5) * 8
+  const latD = which < 0.5 ? (south > 0.5 ? 17 + 3 * j1 : 20 + 4 * j1) : b.y + (j3 - 0.5) * 5
+  const strong = which < 0.5 ? 0.75 + 0.25 * j3 : 0.6 + 0.4 * j1
+  const large = which < 0.5 ? 1 + 0.3 * j4 : 0.8 + 0.4 * j2
+  const lon = (lonD * PI) / 180
+  const lat = (latD * PI) / 180
+  return vec4(lon, lat, strong, large)
+}
+// The same storm as the view reads it, worked out once a frame: its centre on the Earth (unit length) and how strong
+// (`part` 0), or its east (x, y) with how large and which way it turns, 1 counterclockwise (north) or -1 (`part` 1).
+const stormTexel = (seed: number, which: number, part: number) => {
+  const s = storm(seed, which)
+  return part < 0.5
+    ? vec4(cos(s.y) * cos(s.x), cos(s.y) * sin(s.x), sin(s.y), s.z)
+    : vec4(-sin(s.x), cos(s.x), s.w, s.y > 0 ? 1 : -1)
+}
+// A storm `s` seen at the point Q of the ground (unit length), the ground's own wisps `w1`, `w2` breaking it up, the
+// moon across the ground there (east, north): how much cloud it lays there; how much of the ordinary clouds it leaves
+// (the air sinks round it, clearing a ring); how much of it towers (for the lightning); and how brightly the moon lights
+// the inner face of the eyewall there. Counterclockwise in the north, clockwise in the south.
+const cyclone = (Qx: number, Qy: number, Qz: number, c: vec4, e: vec4, w1: number, w2: number, me: number, mn: number) => {
+  // across the ground from the centre: east, and north (the centre crossed with its east)
+  const u = Qx * e.x + Qy * e.y
+  const v = -Qx * c.z * e.y + Qy * c.z * e.x + Qz * (c.x * e.y - c.y * e.x)
+  const front = Qx * c.x + Qy * c.y + Qz * c.z
+  const r = front > 0 ? max(sqrt(u * u + v * v), 0.00005) : 9
+  const hem = e.w
+  const strong = c.w
+  // the eye about 20 km across, the dense overcast round it about 140 km, the bands out to about 550 km
+  const eye = 0.0032 * (1.25 - 0.35 * strong)
+  const rc = 0.022 * e.z
+  const rb = 0.085 * e.z
+  const th = atan(v, u) - hem * time * STORM_SPIN
+  const psi = th + hem * WIND * log(r / eye)
+  // how thick the cloud is, thinning outward: solid over the core, and beyond it two rain bands winding out of it,
+  // broken by the ground's wisps
+  const arm = 0.5 + 0.5 * cos(2 * psi + 0.9 * (w1 - 0.5))
+  const env = smoothstep(rb, 0, r)
+  const spiral = mix(1, smoothstep(0.52, 0.92, arm + 0.2 * (w2 - 0.5)), smoothstep(0.45 * rc, 1.2 * rc, r))
+  const thick = clamp(env * 1.5, 0, 1) * spiral
+  // the eye: open in a strong storm, ringed by its wall; filled with low cloud in a weaker one
+  const opened = smoothstep(0.66, 0.86, strong)
+  const hole = mix(1, mix(0.15, 1, smoothstep(eye * 0.6, eye * 1.3, r)), opened)
+  const wall = smoothstep(eye * 1.1, 0, abs(r - 1.75 * eye)) * opened
+  // a thin veil of cirrus spread over it all, frayed
+  const veil = smoothstep(1.25 * rb, 0.5 * rb, r) * (0.06 + 0.2 * arm)
+  const cover = max(thick * (0.75 + 0.25 * w1), veil) * hole
+  const keep = 1 - 0.85 * smoothstep(1.35 * rb, 0.95 * rb, r)
+  // the inner face of the wall that looks toward the moon (the far side from it)
+  const face = clamp(-(u * me + v * mn) / r, 0, 1)
+  return vec4(cover, keep, thick * hole, wall * face)
+}
+
 // One layer of grains of light on cells `cs` across (ground units), a pixel being `pix` there: a point in each cell,
 // lit with a chance `chance`; how much of it falls on this pixel, and how bright it is.
 const grains = (gx: number, gy: number, cs: number, pix: number, chance: number, layer: number) => {
@@ -265,16 +344,18 @@ const grains = (gx: number, gy: number, cs: number, pix: number, chance: number,
   return on * exp(-(ddx * ddx + ddy * ddy) / (0.55 + 1.2 * bright * bright)) * bright
 }
 
-// Clouds over the whole Earth, a longitude-latitude map, drifting slowly: long fronts in the middle latitudes,
-// clusters of storm cells over the tropics, broken fields elsewhere, about a third of the sky.
-const clouds: Buffer = buffer({ size: [512, 256], filter: 'linear' }, p => {
+// Clouds over the whole Earth, a longitude-latitude map about 31 km a texel, worked out once at the start (so they
+// cost nothing a frame after): long fronts in the middle latitudes, clusters of storm cells over the tropics, broken
+// fields elsewhere, about a third of the sky. Read at the level of detail a pixel covers, so far off they soften
+// instead of shimmering; close by the view breaks them further into cells and wisps.
+const clouds: Buffer = buffer({ size: [1280, 640], filter: 'mipmap', once: true }, p => {
   // (the pattern turned so the opening pass finds clouds over the South China Sea and the Pacific, Taiwan clear)
-  const lon = (p.uv.x - 0.5) * 2 * PI + time * 0.00004 + 2.67
+  const lon = (p.uv.x - 0.5) * 2 * PI + 2.67
   const lat = (p.uv.y - 0.5) * PI
   const x = cos(lat) * cos(lon)
   const y = cos(lat) * sin(lon)
   const z = sin(lat)
-  const t = time * 0.003
+  const t = 0
   // the middle latitudes squeezed north-south, so their clouds run east-west in fronts
   const mid = smoothstep(0.35, 0.7, abs(lat)) * smoothstep(1.3, 1.0, abs(lat))
   const zs = z * (1 + 1.6 * mid)
@@ -282,11 +363,13 @@ const clouds: Buffer = buffer({ size: [512, 256], filter: 'linear' }, p => {
   const w2 = noise3(x * 1.7, y * 1.7 + 1.7 - t, zs * 1.7) - 0.5
   const ax = x + w1 * 0.55
   const ay = y + w2 * 0.55
+  // finer and finer, down to about 80 km (finer than that the map cannot hold)
   const n =
-    noise3(ax * 3 + t, ay * 3, zs * 3) * 0.45 +
-    noise3(ax * 7, ay * 7 - t, zs * 7) * 0.27 +
-    noise3(ax * 16 + t, ay * 16, zs * 16) * 0.17 +
-    noise3(ax * 36, ay * 36 + t, zs * 36) * 0.11
+    noise3(ax * 3 + t, ay * 3, zs * 3) * 0.43 +
+    noise3(ax * 7, ay * 7 - t, zs * 7) * 0.26 +
+    noise3(ax * 16 + t, ay * 16, zs * 16) * 0.16 +
+    noise3(ax * 36, ay * 36 + t, zs * 36) * 0.09 +
+    noise3(ax * 80 + 1.3, ay * 80, zs * 80) * 0.06
   // storm cells over the tropics: round towers in clusters
   const trop = exp(-(lat * lat) / 0.06)
   const cell = smoothstep(0.55, 0.8, noise3(x * 22 + 3.1, y * 22, z * 22 - t)) * smoothstep(0.45, 0.6, n)
@@ -304,7 +387,7 @@ const clouds: Buffer = buffer({ size: [512, 256], filter: 'linear' }, p => {
     fleet = max(fleet, smoothstep(0, 1.2, min(min(lonD - f.x, f.y - lonD), min(latD - f.z, f.w - latD))))
   }
   const boats = fleet * smoothstep(0.45, 0.75, noise2(glon * cos(lat) * 40, lat * 40, 2.6))
-  return vec4(cover * (0.7 + 0.3 * smoothstep(belt + 0.05, belt + 0.22, n)), boats, 0, 1)
+  return vec4(cover * (0.7 + 0.3 * smoothstep(belt + 0.05, belt + 0.22, n)), boats, smoothstep(belt + 0.08, belt + 0.3, n), 1)
 })
 
 // What the station knows from frame to frame, a row of texels worked out once a frame (the picture reads the first
@@ -324,7 +407,8 @@ const clouds: Buffer = buffer({ size: [512, 256], filter: 'linear' }, p => {
 //   16 whether the pad is held, how far it turns the view (aside, down), how long ago it was let go
 //   17 where the mod aimed the view when the pad was pressed, and where the press began
 //   18 how much of the pad's turn still holds the view (1 till the mod's aim arrives), whether that aim has arrived
-const rig: Buffer = buffer({ size: [19, 1], float: 32, filter: 'nearest' }, p => {
+//   19, 20 the typhoon (its centre and how strong; its east, how large, which way it turns), 21, 22 the other storm
+const rig: Buffer = buffer({ size: [23, 1], float: 32, filter: 'nearest' }, p => {
   const i = p.cell.x
   const s7 = rig.at(vec2(7, 0))
   const s8 = rig.at(vec2(8, 0))
@@ -340,7 +424,9 @@ const rig: Buffer = buffer({ size: [19, 1], float: 32, filter: 'nearest' }, p =>
   // The speed and the clouds ease toward what the mod asks; the speed carries the station on along its orbit and
   // turns the Earth under it as much faster.
   const rateS = first ? sky.rate : s8.z + (sky.rate - s8.z) * (1 - exp(-dt * EASE))
-  const cloudOn = sky.cloud > 1.5 ? sky.cloud - 2 : sky.cloud
+  const cloudK = floor(sky.cloud + 0.5)
+  const seed = floor(cloudK / 4)
+  const cloudOn = mod(cloudK, 2)
   const cloudS = first ? cloudOn : s8.w + (cloudOn - s8.w) * (1 - exp(-dt * 2))
   const du = first ? 0 : fract(s8.x + (dt * (rateS - 1)) / PERIOD)
   const de = first ? 0 : mod(s8.y + dt * (rateS - 1) * SPIN, 2 * PI)
@@ -576,7 +662,10 @@ const rig: Buffer = buffer({ size: [19, 1], float: 32, filter: 'nearest' }, p =>
     if (i < 17.5) {
       return vec4(pAimY, pAimP, pox, poy)
     }
-    return vec4(padW, arrived, 0, 1)
+    if (i < 18.5) {
+      return vec4(padW, arrived, 0, 1)
+    }
+    return stormTexel(seed, i > 20.5 ? 1 : 0, mod(i - 19, 2))
   }
   // a new palette each time the station crosses the equator, toward the next pole's aurora
   if (i < 14.5) {
@@ -650,6 +739,10 @@ const view = picture(p => {
   const c5 = rig.at(vec2(5, 0))
   const c6 = rig.at(vec2(6, 0))
   const c7 = rig.at(vec2(7, 0))
+  const s19 = rig.at(vec2(19, 0))
+  const s20 = rig.at(vec2(20, 0))
+  const s21 = rig.at(vec2(21, 0))
+  const s22 = rig.at(vec2(22, 0))
   const Px = c0.x
   const Py = c0.y
   const Pz = c0.z
@@ -764,40 +857,48 @@ const view = picture(p => {
     const rfy = 2 * md * Qy - My
     const rfz = 2 * md * Qz - Mz
 
-    // Clouds: the drifting map, broken up close by into cells and wisps.
-    const cmap = clouds.sample(vec2(lon / (2 * PI) + 0.5, lat / PI + 0.5))
-    const base = cmap.x
+    // Clouds: the map, read as finely as this pixel covers the ground, broken up close by into cells and wisps.
+    const clod = clamp(log(pix / 0.00491) / log(2), 0, 10)
+    const cmap = clouds.sample(vec2(lon / (2 * PI) + 0.5, lat / PI + 0.5), clod)
     const c1 = mix(0.5, noise2(gx * 110 + time * 0.0004, gy * 110, 5.5), d110)
     // finer folds, from the same noise that strings the lights along roads
     const n2 = noise2(gx * 350, gy * 350, 7.3)
     const c2 = mix(0.5, n2, d350)
-    const cloud = smoothstep(0.2, 0.6, base * (0.6 + 0.5 * c1 + 0.25 * (c2 - 0.5))) * shown
+    // The nearer storm (they lie thousands of kilometres apart), clearing the ordinary clouds round it.
+    const nearA = Qx * s19.x + Qy * s19.y + Qz * s19.z > Qx * s21.x + Qy * s21.y + Qz * s21.z ? 1 : 0
+    const st = cyclone(Qx, Qy, Qz, nearA > 0.5 ? s19 : s21, nearA > 0.5 ? s20 : s22, c1, c2, me, mn)
+    const base = cmap.x * st.y
+    const tower = st.z
+    const cloud = max(smoothstep(0.2, 0.6, base * (0.6 + 0.5 * c1 + 0.25 * (c2 - 0.5))), st.x) * shown
     const glint = pow(max(-(rfx * dx + rfy * dy + rfz * dz), 0), 120) * (1 - land) * (1 - cloud) * moon * 1.4
     r = mix(0.003 + moon * 0.02, albedo * light * mix(0.82, 1.05, ground), land) + glint * 0.85
     g = mix(0.007 + moon * 0.03, albedo * light * mix(0.9, 1, ground), land) + glint * 0.9
     bl = mix(0.02 + moon * 0.05, albedo * light * mix(1.05, 0.9, ground), land) + glint
-    const cl = (moon * 0.9 + 0.16) * (0.75 + 0.5 * c2)
+    // the storms' towering tops a little brighter, the eyewall's face toward the moon brighter still
+    const cl = (moon * 0.9 + 0.16) * (0.75 + 0.5 * c2) * (1 + 0.8 * tower + 0.12 * cmap.z) + st.w * moon * 0.8
     r = mix(r, cl * 0.62, cloud * 0.92)
     g = mix(g, cl * 0.66, cloud * 0.92)
     bl = mix(bl, cl * 0.76, cloud * 0.92)
 
-    // Lightning, now and then, inside the thicker clouds, more over the tropics: one short flash at a time in a
-    // stretch of sky, each place flashing again only after half a minute or more: a flash every few seconds somewhere in view.
+    // Lightning, now and then, inside the thicker clouds, more over the tropics: one soft glow at a time in a
+    // stretch of sky, swelling and fading in a quarter of a second (never a hard blink), each place glowing again
+    // only after half a minute or more (in a storm's bands ten to twenty seconds): one every few seconds somewhere in view.
     const LC = 0.035
     const lcx = floor(gx / LC)
     const lcy = floor(gy / LC)
     const hl = hash(mod(lcx, 512) * 7.7 + mod(lcy, 512) * 91.3 + 0.5)
-    const stormy = hl < 0.16 + 0.2 * smoothstep(0.55, 0.2, abs(lat)) ? 1 : 0
-    const every = 25 + 50 * hash(hl * 3.1)
+    // (in a storm's bands and round its eye, most places, and more often)
+    const stormy = hl < 0.16 + 0.2 * smoothstep(0.55, 0.2, abs(lat)) + tower ? 1 : 0
+    const every = mix(25 + 50 * hash(hl * 3.1), 9 + 12 * hash(hl * 3.1), smoothstep(0.2, 0.7, tower))
     const tt = mod(time + hl * 97, every)
     const turn = floor((time + hl * 97) / every)
     const fcx = (lcx + 0.3 + 0.4 * hash(hl * 5.3 + turn * 0.71)) * LC
     const fcy = (lcy + 0.3 + 0.4 * hash(hl * 2.9 + turn * 1.37)) * LC
     const fd = ((gx - fcx) * (gx - fcx) + (gy - fcy) * (gy - fcy)) / (0.0055 * 0.0055)
-    const flash = stormy * exp(-tt / 0.07) * (tt < 0.45 ? 1 : 0) * exp(-fd) * smoothstep(0.15, 0.6, cloud)
-    r = r + flash * 0.85
-    g = g + flash * 0.9
-    bl = bl + flash * 1.1
+    const flash = stormy * smoothstep(0, 0.06, tt) * exp(-tt / 0.1) * (tt < 0.6 ? 1 : 0) * exp(-fd) * smoothstep(0.15, 0.6, cloud)
+    r = r + flash * 1.1
+    g = g + flash * 1.15
+    bl = bl + flash * 1.4
 
     // The cities: grains a pixel or so across, a few pixels apart wherever the map is lit, more where it is
     // brighter, gathered into towns and strung along roads (two slow noises; in Taiwan the map itself is fine
@@ -970,7 +1071,7 @@ const meteors = shapes(
     const c1 = rig.at(vec2(1, 0))
     const c2 = rig.at(vec2(2, 0))
     const c3 = rig.at(vec2(3, 0))
-    const shower = sky.cloud > 1.5 ? 1 : 0
+    const shower = mod(floor(sky.cloud + 0.5), 4) > 1.5 ? 1 : 0
     const every = shower > 0.5 ? 8 : 36
     const tt = time + m * 11.3
     const k = floor(tt / every)

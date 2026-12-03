@@ -45,7 +45,7 @@ const [mlon, mlat] = ang(moon)
 const [slon, slat] = ang(sun)
 const rates = (process.env.RATE ?? '0:1').split(',').map(s => (s.includes(':') ? s.split(':').map(Number) : [0, +s]))
 const rateAt = (t) => rates.filter(([t0]) => t0 <= t).at(-1)?.[1] ?? 1
-Object.assign(S.knobs, { mlon, mlat, slon, slat, start, node, rate: rateAt(0), cloud: +(process.env.CLOUD ?? 1), yaw: +(process.env.YAW ?? 0), pitch: +(process.env.PITCH ?? 0) })
+Object.assign(S.knobs, { mlon, mlat, slon, slat, start, node, rate: rateAt(0), cloud: +(process.env.CLOUD ?? 1) + 4 * +(process.env.SEED ?? 0), yaw: +(process.env.YAW ?? 0), pitch: +(process.env.PITCH ?? 0) })
 const presses = JSON.parse(process.env.PRESS ?? '[]')
 const pointersAt = (t, step) => {
   const out = []
@@ -94,7 +94,7 @@ for (const [n, t] of list.split(',').map(Number).entries()) {
   let pic
   for (const b of passes) {
     if (b === rig) continue
-    if (b.kind === 'buffer' && !(process.env.ONCE && b.once)) {
+    if (b.kind === 'buffer' && !((process.env.ONCE || b.opts.once) && b.once)) {
       b.once = true
       ;[b.w, b.h] = b.opts.size
       b.data = new Float32Array(b.w * b.h * 4)

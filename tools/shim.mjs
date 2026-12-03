@@ -37,14 +37,39 @@ export const scene = { sample: () => vec4(0, 0, 0, 1) }
 export const buffer = (opts, fn) => ({ kind: 'buffer', opts, fn, w: 1, h: 1, data: new Float32Array(4),
   get size() { return lanes([this.w, this.h]) },
   at(cell) { const i = clamp(Math.floor(cell.x), 0, this.w - 1), j = clamp(Math.floor(cell.y), 0, this.h - 1); const k = (j * this.w + i) * 4; const d = this.data; return lanes([d[k], d[k + 1], d[k + 2], d[k + 3]]) },
-  sample(uv, lod) {
-    const d = this.data
-    if (lod !== undefined && lod >= 4) { const s = [0, 0, 0, 0]; const n = this.w * this.h; for (let i = 0; i < n; i++) for (let c = 0; c < 4; c++) s[c] += d[i * 4 + c]; return lanes(s.map(v => v / n)) }
-    const fx = clamp(uv.x * this.w - 0.5, 0, this.w - 1), fy = clamp(uv.y * this.h - 0.5, 0, this.h - 1)
-    const i0 = Math.floor(fx), j0 = Math.floor(fy), i1 = Math.min(i0 + 1, this.w - 1), j1 = Math.min(j0 + 1, this.h - 1), tx = fx - i0, ty = fy - j0
-    const g = (i, j, c) => d[(j * this.w + i) * 4 + c]
+  // a mipmap filter reads the level `lod` asks (each level a 2x2 box of the one under it), blending two levels
+  mips() {
+    if (this._mips && this._mips[0] === this.data) return this._mips
+    const L = [this.data]; const ws = [this.w]; const hs = [this.h]
+    while (ws.at(-1) > 1 || hs.at(-1) > 1) {
+      const pw = ws.at(-1), ph = hs.at(-1), nw = Math.max(1, pw >> 1), nh = Math.max(1, ph >> 1), p = L.at(-1), d = new Float32Array(nw * nh * 4)
+      for (let j = 0; j < nh; j++) for (let i = 0; i < nw; i++) for (let c = 0; c < 4; c++) {
+        let a = 0; let n = 0
+        for (let y = 2 * j; y < Math.min(ph, 2 * j + 2); y++) for (let x = 2 * i; x < Math.min(pw, 2 * i + 2); x++) { a += p[(y * pw + x) * 4 + c]; n++ }
+        d[(j * nw + i) * 4 + c] = a / n
+      }
+      L.push(d); ws.push(nw); hs.push(nh)
+    }
+    this._mips = L; this._mw = ws; this._mh = hs
+    return L
+  },
+  level(uv, k) {
+    const d = this._mips[k], w = this._mw[k], h = this._mh[k]
+    const fx = clamp(uv.x * w - 0.5, 0, w - 1), fy = clamp(uv.y * h - 0.5, 0, h - 1)
+    const i0 = Math.floor(fx), j0 = Math.floor(fy), i1 = Math.min(i0 + 1, w - 1), j1 = Math.min(j0 + 1, h - 1), tx = fx - i0, ty = fy - j0
+    const g = (i, j, c) => d[(j * w + i) * 4 + c]
     const out = []; for (let c = 0; c < 4; c++) out.push(mix(mix(g(i0, j0, c), g(i1, j0, c), tx), mix(g(i0, j1, c), g(i1, j1, c), tx), ty))
-    return lanes(out)
+    return out
+  },
+  sample(uv, lod) {
+    if (this.opts?.filter === 'mipmap' && lod !== undefined) {
+      const L = this.mips(); const top = L.length - 1
+      const l = clamp(lod, 0, top), k = Math.floor(l), f = l - k
+      const a = this.level(uv, k), b = this.level(uv, Math.min(k + 1, top))
+      return lanes(a.map((v, c) => mix(v, b[c], f)))
+    }
+    this.mips()
+    return lanes(this.level(uv, 0))
   } })
 export const picture = (fn) => ({ kind: 'picture', fn })
 export const shapes = (opts, place, paint) => ({ kind: 'shapes', opts, place, paint })

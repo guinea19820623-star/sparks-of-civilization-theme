@@ -16,6 +16,7 @@
 // Shown alone it reads as a map of the world at night with Taiwan beside it.
 import fs from 'node:fs'
 import path from 'node:path'
+import { DRESS } from './dress.mjs'
 
 const [bmFile, twFile, dayFile, landFile, out] = process.argv.slice(2)
 const env = (k, d) => +(process.env[k] ?? d)
@@ -222,7 +223,7 @@ const svg =
   `<g id="L" fill="none">${wLights.s}</g><use href="#L" filter="url(#g)" opacity="0.6"/></g>` +
   `<g clip-path="url(#t)"><g fill="none" filter="url(#b)">${tGround.s}</g>${glow}` +
   `<g id="T" fill="none" filter="url(#u)">${tLights.s}</g><use href="#T" filter="url(#g)" opacity="0.6"/></g>` +
-  '<path d="M2700 0V1400M2700 1110H3600" stroke="#1a2436" stroke-width="3"/></svg>'
+  DRESS + '</svg>'
 console.log('svg', svg.length, '| land', land.length, 'ground', gWorld.s.length, `(${gWorld.count})`, 'lights', wLights.s.length, `(${wLights.count})`, 'tw ground', tGround.s.length, 'tw lights', tLights.s.length, `(${tLights.count})`, 'cuts', cuts.join(','), 'tcuts', tcuts.join(','))
 fs.writeFileSync(out, "// The world at night the ISS shader reads (land, ground, and NASA Black Marble's lights), with Taiwan beside it, drawn by tools/build6.mjs. Do not edit by hand.\nexport const NIGHT = " + JSON.stringify(svg) + '\n')
 fs.writeFileSync(out.replace(/\.js$/, '.d.ts'), 'export declare const NIGHT: string\n')
